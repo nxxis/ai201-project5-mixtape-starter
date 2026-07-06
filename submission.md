@@ -94,7 +94,7 @@ consecutive-day increment is skipped specifically on the one day it
 shouldn't be.
 
 **The root cause:** The increment branch required `days_since_last == 1`
-(consecutive-day listening) *and* `today.weekday() != 6` (today isn't
+(consecutive-day listening) _and_ `today.weekday() != 6` (today isn't
 Sunday). The second condition has no valid reason to gate a consecutive-day
 increment — it excludes Sundays from ever incrementing, so any user who
 listens on consecutive days, where the second day falls on a Sunday, has
@@ -110,3 +110,40 @@ the function's docstring. I confirmed the existing test suite
 all pass after the fix, and re-verified the reproduction case directly:
 Sunday now correctly produces a streak of 6. No other service references
 `update_listening_streak()`, so the fix is isolated to streak logic.
+
+### Issue #4: Missing notification when a friend rates your song
+
+**How I reproduced it:** Used the running app to add a song to a playlist
+as one user (darius) while the song was shared by another (nova), and
+confirmed nova received a `song_added_to_playlist` notification (count
+went from 1 to 2). Then had darius rate the same song via
+`POST /songs/<id>/rate`. The rating succeeded (201, with a valid Rating
+record returned), but nova's notification count stayed at 2 — no
+`song_rated` notification was created, despite the identical
+"someone-other-than-the-sharer interacted with my song" scenario.
+
+**How I found the root cause:** Both `add_to_playlist()` and `rate_song()`
+live in `notification_service.py`, which was a strong signal given the
+project brief's note that Issue #4's root cause is architectural. Reading
+`add_to_playlist()` line by line, it ends with a check —
+`if song.shared_by != added_by_user_id:` — that calls `create_notification()`.
+Reading `rate_song()` line by line, the function validates the score,
+creates/updates the Rating row, commits, and returns — with no equivalent
+notification check anywhere in the function.
+
+**The root cause:** `rate_song()` never calls `create_notification()`.
+The notification pattern exists and works correctly elsewhere in the same
+file (`add_to_playlist()`), but wasn't applied when the rating feature was
+implemented — it's a missing step in one code path, not a logic error in
+existing code.
+
+**My fix and side-effect check:** Added a notification call at the end of
+`rate_song()`, following the same pattern as `add_to_playlist()`: only
+notify if the rater isn't the song's own sharer
+(`song.shared_by != user_id`). Per project decision, this fires on every
+rate call, including score updates to an existing rating, not just the
+first rating. Verified by re-running the reproduction steps: rating the
+song now correctly increments the sharer's notification count (2 → 3).
+Confirmed this doesn't affect the playlist-add path, since both functions
+create independent notifications with different `notification_type`
+values and neither reads state from the other.

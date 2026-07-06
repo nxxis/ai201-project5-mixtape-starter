@@ -147,3 +147,34 @@ song now correctly increments the sharer's notification count (2 → 3).
 Confirmed this doesn't affect the playlist-add path, since both functions
 create independent notifications with different `notification_type`
 values and neither reads state from the other.
+
+### Issue #5: Last song in a playlist never shows up
+
+**How I reproduced it:** Queried the "Late Night Vibes" playlist (7 songs,
+positions 1–7) via `GET /playlists/<id>/songs` and got back only 6 songs.
+Cross-checked against the raw `playlist_entries` table directly in a Flask
+shell, which confirmed 7 rows existed for that playlist ID, ordered by
+position — the song at position 7 ("Free Throws") was present in the
+database but missing from the endpoint's response.
+
+**How I found the root cause:** The affected file was `playlist_service.py`.
+Reading `get_playlist_songs()` line by line, the function correctly queries
+and orders all matching songs by position, but the return statement was
+`return [song.to_dict() for song in songs[:-1]]` — the `[:-1]` slice drops
+the last element of whatever list `songs` ends up being, regardless of
+playlist length. This directly contradicted the function's own docstring,
+which states "This function returns all songs in the playlist."
+
+**The root cause:** The final line applies a `[:-1]` slice to the ordered
+list of songs before converting to dicts, unconditionally dropping the last
+song in position order. This isn't a query or ordering bug — the SQL is
+correct — it's a slicing mistake applied after a correct query.
+
+**My fix and side-effect check:** Removed the `[:-1]` slice, returning
+`[song.to_dict() for song in songs]`. Verified against two cases: the
+original 7-song playlist now correctly returns all 7 songs (previously 6),
+and a newly created single-song playlist — the sharpest edge case, since
+`[:-1]` on a 1-item list returns an empty list — now correctly returns 1
+song instead of 0. `get_playlist_songs()` is only called from
+`routes/playlists.py::get_songs`, so no other code path is affected by
+this change.

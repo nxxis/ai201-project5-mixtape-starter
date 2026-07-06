@@ -1,5 +1,32 @@
 # Mixtape — Codebase Map
 
+## AI Usage
+
+I used Claude throughout this project for codebase
+debugging support, not code generation from scratch.
+
+- **Orientation:** I shared the README and all route/service files and
+  asked for a codebase map covering main files, responsibilities, and one
+  full data flow. This helped me quickly see that `notification_service.py`
+  owned rating and playlist-mutation logic, which turned out to be central
+  to Issue #4.
+- **Reproduction:** For each bug, I discussed a specific reproduction plan
+  before writing any fix — e.g., using `flask shell` to call
+  `update_listening_streak()` directly with controlled dates for Issue #1,
+  since the live API always uses `datetime.now()`.
+- **Where AI was wrong / I had to verify myself:** For Issue #3 (duplicate
+  search results), the static code reading strongly suggested the missing
+  `.distinct()` on a joined query would cause duplicates. I tested this at
+  every level — raw SQL, direct service calls, the live endpoint, and the
+  project's own test suite — and found no duplicates ever occurred, because
+  my SQLAlchemy version (2.0.51) auto-deduplicates joined entities. This is
+  a case where AI's initial theory, though logically sound, didn't hold up
+  under actual testing, so I verified independently and swapped to a
+  different bug (#1) rather than "fixing" something I couldn't reproduce.
+- **Fix verification:** For each fix, I ran the original reproduction steps
+  again plus the existing pytest suite for that area, to confirm the fix
+  worked and nothing else broke.
+
 ## Main files and their roles
 
 - **models.py** — Defines User, Tag, Song, ListeningEvent, Rating, Playlist,
